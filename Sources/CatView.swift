@@ -875,6 +875,7 @@ final class CatView: NSView {
         leftOnMouse = true
         showLeftArm()
         mouser.reach(mousePaw, duration: 0)
+        updateArms()  // 左手按着的键交给右手
     }
 
     private func follow(_ p: CGPoint) {
