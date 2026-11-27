@@ -88,100 +88,6 @@ private final class Arm {
     }
 }
 
-/// 猫的左手（画面右侧）：素材是竖直的整条手臂（肩点在第 `pivot` 行），臂段切成薄片沿曲线排布，从肩出发朝目标弯过去、落地时爪子朝下；
-/// 爪子是单独一层挂在手腕上，转角夹在 `tilt` 内，指尖仍落在目标上。
-private final class ReachArm {
-    let layer = CALayer()
-    /// 取素材的第 `top`…`bottom` 行：肩点在 `pivot`，爪子从 `pawFrom` 起，臂段多画 `lap` 垫在爪子下面。
-    private static let top = 28, bottom = 340, pivot: CGFloat = 52, pawFrom: CGFloat = 217, lap: CGFloat = 10, step: CGFloat = 6
-    private static let rows = CGFloat(bottom - top), count = Int(rows / step), sleeveCount = Int((pawFrom + lap) / step) + 1
-    /// 爪子相对竖直朝下的偏转范围，向画面右为正。
-    private static let tilt = -25 * CGFloat.pi / 180...20 * CGFloat.pi / 180
-    private let asset: String, shoulder: CGPoint
-    private var slices: [CALayer] = []
-    private let paw = CALayer()
-
-    init(_ asset: String, shoulder: CGPoint, in parent: CALayer) {
-        self.asset = asset
-        self.shoulder = shoulder
-        let n = CGFloat(Self.count)
-        for i in 0..<Self.sleeveCount {
-            let s = CALayer()
-            s.minificationFilter = .trilinear
-            let top = max(0, CGFloat(i) - 0.5), bottom = min(n, CGFloat(i) + 1.5)  // 上下各多取半片，避免弯曲处露缝
-            s.contentsRect = CGRect(x: 0, y: 1 - bottom / n, width: 1, height: (bottom - top) / n)
-            s.anchorPoint = CGPoint(x: 0.5, y: 1 - (CGFloat(i) + 0.5 - top) / (bottom - top))
-            layer.addSublayer(s)
-            slices.append(s)
-        }
-        let pawRows = Self.rows - Self.pawFrom
-        paw.minificationFilter = .trilinear
-        paw.bounds = CGRect(x: 0, y: 0, width: 240, height: pawRows)
-        paw.contentsRect = CGRect(x: 0, y: 0, width: 1, height: pawRows / Self.rows)
-        paw.anchorPoint = CGPoint(x: 0.5, y: 1)
-        let fade = CAGradientLayer()  // 爪子顶端渐显，和臂段衔接
-        fade.frame = paw.bounds
-        fade.colors = [NSColor.clear.cgColor, NSColor.white.cgColor]
-        fade.startPoint = CGPoint(x: 0.5, y: 1)
-        fade.endPoint = CGPoint(x: 0.5, y: 1 - Self.lap / pawRows)
-        paw.mask = fade
-        layer.addSublayer(paw)
-        parent.addSublayer(layer)
-    }
-
-    func dress(_ look: Look) {
-        guard let cg = look.image(asset)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-        let k = CGFloat(cg.height) / 400
-        let image = cg.cropping(to: CGRect(x: 0, y: CGFloat(Self.top) * k, width: CGFloat(cg.width), height: Self.rows * k))
-        slices.forEach { $0.contents = image }
-        paw.contents = image
-    }
-
-    func reach(_ target: CGPoint, duration: CFTimeInterval) {
-        let start = shoulder, dx = target.x - start.x, dy = target.y - start.y, d = max(hypot(dx, dy), 1)
-        // 出肩先朝目标偏下，落地时爪子大致朝下
-        let launch = CGVector(dx: dx / d, dy: dy / d - 0.5), l = hypot(launch.dx, launch.dy)
-        let land = min(max(atan2(dx, -dy) * 0.4, Self.tilt.lowerBound), Self.tilt.upperBound)
-        let c1 = CGPoint(x: start.x + launch.dx / l * d * 0.35, y: start.y + launch.dy / l * d * 0.35)
-        let c2 = CGPoint(x: target.x - sin(land) * d * 0.45, y: target.y + cos(land) * d * 0.45)
-        func point(_ t: CGFloat) -> CGPoint {
-            let u = 1 - t, w = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
-            return CGPoint(x: w.0 * start.x + w.1 * c1.x + w.2 * c2.x + w.3 * target.x, y: w.0 * start.y + w.1 * c1.y + w.2 * c2.y + w.3 * target.y)
-        }
-        let samples = (0...80).map { point(CGFloat($0) / 80) }
-        var arc: [CGFloat] = [0]
-        for i in 1...80 { arc.append(arc[i - 1] + hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y)) }
-        let total = arc[80], pawRows = Self.rows - Self.pawFrom
-        let room = max(total - pawRows, 30), sleeve = Self.pawFrom - Self.pivot
-        /// 素材行 → 曲线弧长：肩以上顺着出肩方向延伸，爪子不伸缩，只拉伸臂段。
-        func place(_ r: CGFloat) -> CGFloat {
-            r < Self.pivot ? r - Self.pivot : r < Self.pawFrom ? (r - Self.pivot) / sleeve * room : room + (r - Self.pawFrom)
-        }
-        func on(_ s: CGFloat) -> CGPoint {
-            if s < 0 { return CGPoint(x: start.x + launch.dx / l * s, y: start.y + launch.dy / l * s) }
-            let i = min(max((arc.firstIndex { $0 >= s } ?? 80), 1), 80)
-            let f = (s - arc[i - 1]) / max(arc[i] - arc[i - 1], 0.001)
-            return CGPoint(x: samples[i - 1].x + (samples[i].x - samples[i - 1].x) * f, y: samples[i - 1].y + (samples[i].y - samples[i - 1].y) * f)
-        }
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(duration)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
-        for (i, s) in slices.enumerated() {
-            let a = place(CGFloat(i) * Self.step), b = place(CGFloat(i + 1) * Self.step), m = (a + b) / 2
-            let p = on(m), before = on(m - 9), after = on(m + 9)
-            s.bounds = CGRect(x: 0, y: 0, width: 240, height: (b - a) * s.contentsRect.height * CGFloat(Self.count))
-            s.position = p
-            s.setAffineTransform(CGAffineTransform(rotationAngle: atan2(after.x - before.x, -(after.y - before.y))))
-        }
-        // 爪子：朝手腕到指尖的方向，夹在 tilt 内；沿爪轴推一推，没夹时指尖正好落在目标上
-        let wrist = on(room), tip = on(total), reachLen = hypot(tip.x - wrist.x, tip.y - wrist.y)
-        let angle = min(max(atan2(tip.x - wrist.x, -(tip.y - wrist.y)), Self.tilt.lowerBound), Self.tilt.upperBound)
-        paw.position = CGPoint(x: wrist.x + sin(angle) * (reachLen - pawRows), y: wrist.y - cos(angle) * (reachLen - pawRows))
-        paw.setAffineTransform(CGAffineTransform(rotationAngle: angle))
-        CATransaction.commit()
-    }
-}
-
 /// 尾巴：每个点按它沿尾巴离尾根的距离 u 绕尾根转一个角，转角是一道从根传到尖的行波，
 /// 所以尾尖比尾根晚，S 形也会变；贴桌的尾根部分 u 很小，几乎不动。
 /// 甩尾时每帧按转角场反向取样重画；不甩时直接显示原图。
@@ -514,7 +420,7 @@ final class CatView: NSView {
     private let face = CALayer(origin: CGPoint(x: 400, y: 200), size: CGSize(width: 360, height: 272))
     private let mouse = CALayer(origin: CGPoint(x: 680, y: 648), size: CGSize(width: 176, height: 136))
     /// 以猫自己的左右命名：猫的左手在画面右侧，兼管鼠标。
-    private var left: ReachArm!, right: BendyArm!, mouser: Arm!
+    private var left: Arm!, right: BendyArm!, mouser: Arm!
     private var buttons: [CALayer] = [], wheel: CAShapeLayer!, lastScroll = Date.distantPast
     private var glows: [UInt16: CAShapeLayer] = [:]
     private var tapHand = Hand.left, tapped: [Hand: CGPoint] = [:]  // 隐私模式下正按着的落点
@@ -571,7 +477,7 @@ final class CatView: NSView {
         stage.addSublayer(arms)
         arms.addSublayer(joint)
         right = BendyArm("arm_right", rest: Self.rightHome, in: arms)
-        left = ReachArm("arm_left", shoulder: Scene.at(815, 572), in: arms)
+        left = Arm("arm_left", shoulder: Self.leftShoulder, length: 233, in: arms)
         mouser = Arm("arm_mouse", shoulder: Scene.at(804, 560), length: 151, in: arms)
         dress()
         moveMouse(to: CGPoint(x: 0.5, y: 0.5))
@@ -843,6 +749,12 @@ final class CatView: NSView {
     private var mouseActive: Bool { Date().timeIntervalSince(lastMouse) < 0.6 }
 
     private static func lifted(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: p.y + 40) }
+    /// 左手松开后停的位置：沿肩点→键位往肩膀收一点，爪子方向不变（往正上方抬会让整条手臂转平、横在胸口）。
+    private static let leftShoulder = Scene.at(815, 572)
+    private static func drawn(_ p: CGPoint) -> CGPoint {
+        let dx = leftShoulder.x - p.x, dy = leftShoulder.y - p.y, d = max(hypot(dx, dy), 1)
+        return CGPoint(x: p.x + dx / d * 40, y: p.y + dy / d * 40)
+    }
 
     /// 隐私模式：只知道有人敲了一下。用哪只手、落在哪里都是随机的，不亮键、不冒气泡。
     func tapAnonymously() {
@@ -919,7 +831,7 @@ final class CatView: NSView {
             leftOnMouse = false
             showLeftArm()
             left.reach(p, duration: 0.05)
-            leftRest = Self.lifted(p)
+            leftRest = Self.drawn(p)
         } else if !leftOnMouse {
             left.reach(leftRest, duration: 0.14)
         }
