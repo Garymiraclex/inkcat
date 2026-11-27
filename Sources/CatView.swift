@@ -386,7 +386,7 @@ final class CatView: NSView {
     private static let leftHome = Scene.at(600, 640), rightHome = Scene.at(362, 612)
     private var held: [UInt16] = []
     private var leftOnMouse = true, secure = false, napping = false
-    private var lastActivity = Date(), lastKey = Date(), lastMouseUpdate = Date.distantPast
+    private var lastActivity = Date(), lastKey = Date(), lastMouseUpdate = Date.distantPast, lastMouse = Date.distantPast
     private var nextBlink = Date(), nextWag = Date(), nextZ = Date()
 
     init(preview: Bool = false, look: Look = Look()) {
@@ -702,6 +702,9 @@ final class CatView: NSView {
         holdTail()
     }
 
+    /// 鼠标正在用：猫的左手优先留在鼠标上，键盘交给右手。
+    private var mouseActive: Bool { Date().timeIntervalSince(lastMouse) < 0.6 }
+
     private static func lifted(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: p.y + 40) }
 
     /// 隐私模式：只知道有人敲了一下。用哪只手、落在哪里都是随机的，不亮键、不冒气泡。
@@ -709,7 +712,7 @@ final class CatView: NSView {
         guard !secure, isPreview || !InputMonitor.isSecure else { return }  // 连密码的长度和节奏也不显示
         wake()
         noteTyping()
-        if Int.random(in: 0..<4) > 0 { tapHand = tapHand == .left ? .right : .left }
+        if mouseActive { tapHand = .right } else if Int.random(in: 0..<4) > 0 { tapHand = tapHand == .left ? .right : .left }
         let hand = tapHand, p = Self.tapSpots[hand]!.randomElement()!
         tapped[hand] = p
         updateArms()
@@ -775,7 +778,7 @@ final class CatView: NSView {
         } else {
             right.reach(rightRest, duration: 0.14)
         }
-        if let p = target(.left) {
+        if let p = target(.left), !mouseActive {
             leftOnMouse = false
             showLeftArm()
             left.reach(p, duration: 0.05)
@@ -838,6 +841,7 @@ final class CatView: NSView {
 
     func press(_ button: Int, _ down: Bool) {
         wake()
+        lastMouse = Date()
         holdTail()
         grabMouse()
         CATransaction.begin()
@@ -850,6 +854,7 @@ final class CatView: NSView {
     func scroll(_ delta: CGFloat) {
         guard abs(delta) > 0.5, Date().timeIntervalSince(lastScroll) > 0.18 else { return }
         lastScroll = Date()
+        lastMouse = Date()
         wake()
         grabMouse()
         let a = CABasicAnimation(keyPath: "opacity")
@@ -866,7 +871,7 @@ final class CatView: NSView {
 
     /// 猫的左手空着时回到鼠标上。
     private func grabMouse() {
-        guard !leftOnMouse, tapped[.left] == nil, !held.compactMap(Keyboard.key).contains(where: { $0.hand == .left }) else { return }
+        guard !leftOnMouse, mouseActive || tapped[.left] == nil && !held.compactMap(Keyboard.key).contains(where: { $0.hand == .left }) else { return }
         leftOnMouse = true
         showLeftArm()
         mouser.reach(mousePaw, duration: 0)
@@ -879,6 +884,7 @@ final class CatView: NSView {
 
     func slideMouse(to p: CGPoint) {
         wake()
+        lastMouse = Date()
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.06)
         moveMouse(to: p)
@@ -1001,6 +1007,7 @@ final class CatView: NSView {
         updateMood()
         if secure { return }
         for code in held where !CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(code)) { release(code) }
+        if !held.isEmpty { updateArms() }  // 鼠标闲下来后，左手转去按住的键
 
         if held.isEmpty, now.timeIntervalSince(lastKey) > 1, leftRest != Self.leftHome || rightRest != Self.rightHome {
             rest()  // 停手后回到起手位

@@ -82,6 +82,24 @@ enum Cutter {
     /// 两点颜色差得明显。
     static func differs(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> Bool { let d = a - b; return max(d.max(), -d.min()) > 0.16 }
 
+    /// 只留下紧贴 `seed`（>0.5）且不少于 `minSize` 像素的连通块，滤掉零星杂点。
+    static func attached(_ cand: [Bool], to seed: [Float], minSize: Int = 40) -> [Bool] {
+        var keep = [Bool](repeating: false, count: W * H), seen = keep
+        for s in 0..<W * H where cand[s] && !seen[s] {
+            var block = [s], touches = false, i = 0
+            seen[s] = true
+            while i < block.count {
+                let c = block[i]; i += 1
+                for n in [c - 1, c + 1, c - W, c + W] where n >= 0 && n < W * H {
+                    if seed[n] > 0.5 { touches = true }
+                    if cand[n], !seen[n] { seen[n] = true; block.append(n) }
+                }
+            }
+            if touches && block.count >= minSize { block.forEach { keep[$0] = true } }
+        }
+        return keep
+    }
+
     /// 用扩散填补挖空区域，只取亮度在 `pad` 内的桌垫作边界（忽略描边与透明处），并补上被挡住的桌垫上沿。
     static func inpaint(_ a: Raster, _ m: [Float], pad: ClosedRange<Float> = 0.62...1,
                  edge: (P, P) = (P(x: 752, y: 653), P(x: 862, y: 676)), ink: SIMD4<Float> = SIMD4(0.24, 0.16, 0.13, 1)) -> Raster {
@@ -385,10 +403,8 @@ enum Cutter {
                 : pts([443,462, 428,480, 402,488, 376,500, 352,519, 337,545, 330,575, 329,598, 335,616, 349,628, 368,634, 386,630, 400,624, 411,613, 416,600, 418,588, 440,585, 470,583, 496,580, 498,540, 490,500, 462,476])
             // 爪子比模板胖时，压在键盘上的那段外沿描边会落在轮廓外：轮廓外 12 像素内、和捂眼图（键盘完整露出）不同的也算手臂
             let inside = mask(full), rim = adaptive ? mask(full, grow: 12) : inside
-            let outline = (0..<W * H).map { i -> Float in
-                guard rim[i] > inside[i], Cutter.onDesk(i % W, i / W), Cutter.differs(typing.px[i], cover.px[i]) else { return inside[i] }
-                return rim[i]
-            }
+            let extra = Cutter.attached((0..<W * H).map { rim[$0] > inside[$0] && Cutter.onDesk($0 % W, $0 / W) && Cutter.differs(typing.px[$0], cover.px[$0]) }, to: inside)
+            let outline = (0..<W * H).map { extra[$0] ? rim[$0] : inside[$0] }
             let src = cut(typing, zip(outline, rightArmRegion(typing)).map { max($0, $1) })
             let m = adaptive ? 20 : 0  // 自己的猫手臂可能更粗，直条两边各放宽 20
             var o = Raster(width: 140 + 2 * m, height: Int(table.last!.0))
