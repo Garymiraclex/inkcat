@@ -766,9 +766,9 @@ final class CatView: NSView {
     }
 
     private func updateArms() {
-        /// 这只手最后按住的键；空格按本次轮到的手偏向一侧。
+        /// 这只手最后按住的键；空格按本次轮到的手偏向一侧；鼠标正在用时整块键盘归右手，伸长了也去够。
         func target(_ hand: Hand) -> CGPoint? {
-            held.compactMap(Keyboard.key).last { ($0.hand == .either ? spaceHand : $0.hand) == hand }.map {
+            held.compactMap(Keyboard.key).last { (mouseActive ? .right : $0.hand == .either ? spaceHand : $0.hand) == hand }.map {
                 $0.hand == .either ? CGPoint(x: $0.center.x + (hand == .left ? 50 : -60), y: $0.center.y) : $0.center
             } ?? tapped[hand]
         }
