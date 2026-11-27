@@ -318,6 +318,21 @@ enum Cutter {
                 if x >= 458 && y < 548 || hypot(Double(x) - 458, Double(y) - 504) < 37, !resting { o[x, y] = f[x, y] }  // 肩根保持不动
                 if resting { let r = ruff[y * W + x] * (1 - arm[y * W + x]); o[x, y] = o[x, y] * (1 - r) + f[x, y] * r }
             } }
+            if resting && adaptive {  // 手臂内收挪走后，肩下的躯干本来被手臂挡着：用原画的毛垫上，免得露出缺口
+                let torso = mask(pts([404,512, 414,497, 437,497, 446,497, 450,518, 441,552, 432,546, 420,530]), blur: 1)
+                let ink = (470..<496).map { y in f[(300..<460).first { f[$0, y].w > 0.5 }! + 2, y] }.min { luma($0) < luma($1) }!  // 肩边的描边色
+                let edge = [P(x: 404, y: 512), P(x: 420, y: 530), P(x: 432, y: 546)]  // 躯干外沿补一道描边
+                func near(_ x: Int, _ y: Int) -> CGFloat {
+                    zip(edge, edge.dropFirst()).map { a, b in
+                        let d = P(x: b.x - a.x, y: b.y - a.y), t = max(0, min(1, ((CGFloat(x) - a.x) * d.x + (CGFloat(y) - a.y) * d.y) / (d.x * d.x + d.y * d.y)))
+                        return hypot(CGFloat(x) - a.x - d.x * t, CGFloat(y) - a.y - d.y * t)
+                    }.min()!
+                }
+                for y in 490..<560 { for x in 395..<455 {
+                    let r = torso[y * W + x]
+                    o[x, y] = o[x, y] * (1 - r) + (near(x, y) < 2.5 ? ink : f[x, y]) * r
+                } }
+            }
             return o
         }
 
@@ -432,9 +447,8 @@ enum Cutter {
                     let t = CGFloat(from - y) / CGFloat(from), start = CGFloat(x0) + (46 + CGFloat(m) - CGFloat(x0)) * t * t, old = CGFloat(min(edges[y], 100 + m))
                     let fade = Float(min(1, CGFloat(y) / 20))
                     for x in Int(start)..<Int(max(old, start)) + 14 {
-                        let d = CGFloat(x) - start, keep = Float(max(0, min(1, (CGFloat(x) - old - 4) / 10)))  // 与原有部分渐变衔接
-                        let v = d < 5 ? fur + (ink - fur) * Float(min(1, d + 0.3) * (1 - t) * (1 - t)) : fur  // 描边向肩根渐隐，免得手臂挪开后在身上留一道线
-                        o[x, y] = v * fade * (1 - keep) + o[x, y] * keep
+                        let keep = Float(max(0, min(1, (CGFloat(x) - old - 4) / 10)))  // 与原有部分渐变衔接
+                        o[x, y] = fur * fade * (1 - keep) + o[x, y] * keep  // 只补毛色不描边，手臂挪开后肩上不留线
                     }
                 }
             }
