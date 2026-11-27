@@ -148,7 +148,7 @@ enum Cutter {
     static let mouseHole = pts([688,745, 690,725, 701,706, 723,678, 748,660, 775,653, 802,652, 828,656, 848,670, 858,692, 856,716, 842,738, 818,760, 788,778, 758,787, 728,786, 702,778, 688,762])
 
     /// 右臂搭着的画法里，盖在手臂根部上面的胸毛和鬃毛。
-    static let ruff = mask(pts([405,430, 408,470, 424,484, 430,496, 437,503, 446,497, 450,518, 461,538, 478,556, 494,574, 520,585, 520,430]), blur: 1, smooth: false)
+    static let ruff = mask(pts([405,430, 408,470, 396,500, 380,512, 386,521, 404,512, 414,503, 437,503, 446,497, 450,518, 461,538, 478,556, 494,574, 520,585, 520,430]), blur: 1, smooth: false)
 
     /// 捂眼时抬起的双臂，配件要垫在它们下面。
     static let raisedArms: [Float] = {
@@ -433,7 +433,7 @@ enum Cutter {
                     let fade = Float(min(1, CGFloat(y) / 20))
                     for x in Int(start)..<Int(max(old, start)) + 14 {
                         let d = CGFloat(x) - start, keep = Float(max(0, min(1, (CGFloat(x) - old - 4) / 10)))  // 与原有部分渐变衔接
-                        let v = d < 5 ? ink * Float(min(1, d + 0.3)) : fur
+                        let v = d < 5 ? fur + (ink - fur) * Float(min(1, d + 0.3) * (1 - t) * (1 - t)) : fur  // 描边向肩根渐隐，免得手臂挪开后在身上留一道线
                         o[x, y] = v * fade * (1 - keep) + o[x, y] * keep
                     }
                 }
