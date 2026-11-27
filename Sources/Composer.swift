@@ -147,7 +147,7 @@ final class Composer {
         let data = try Slot.cat.files.map { try Library.read(pack.file($0)) }
         let bare = FileManager.default.fileExists(atPath: pack.file("no_arms").path) ? try Library.read(pack.file("no_arms")) : nil
         var hash = SHA256()
-        hash.update(data: Data("18".utf8))  // 拆图算法变了就加一
+        hash.update(data: Data("19".utf8))  // 拆图算法变了就加一
         (data + [bare].compactMap { $0 }).forEach { hash.update(data: $0) }
         let key = hash.finalize().map { String(format: "%02x", $0) }.joined()
         let cached = Library.cache.appendingPathComponent(key, isDirectory: true)
@@ -195,13 +195,16 @@ final class Composer {
     static func cut(_ c: Cutter.Cat) -> CookedCat {
         typealias R = Raster
         let cover = Cutter.tailless(Cutter.trim(c.cover), back: c.back)
-        /// 去掉桌面；腹部下缘用捂眼那张，没有桌沿。每列最低处往上 10 像素的毛色（避开边缘一圈亮线）向下延到桌沿线以下 16 像素，垫在键盘、鼠标垫底下，免得露出缝。
+        /// 去掉桌面；腹部下缘用捂眼那张，没有桌沿。每列最低处往上 10 像素的毛色（避开边缘一圈亮线）向下延到桌沿线以下 16 像素，垫在键盘、鼠标垫底下，免得露出缝；
+        /// 原画桌沿描边和它下面浅色的桌沿都不要，从描边上沿（`line`）起全换成毛色。
+        let line = Cutter.deskLine(cover)
         func torso(_ f: R) -> R {
             var o = f
             for x in 0..<Cutter.W {
                 let start = (540..<Cutter.H).first { Cutter.onDesk(x, $0) } ?? Cutter.H
+                let cut = max(540, min(start, Int(line.k * Double(x) + line.b)))
                 var last = 539
-                for y in 540..<start {
+                for y in 540..<cut {
                     if x >= 455 {
                         let t = Float(max(0, min(1, (Double(y) - 614 - 0.145 * Double(x - 660)) / 6)))
                         o[x, y] = o[x, y] * (1 - t) + cover[x, y] * t
@@ -210,7 +213,7 @@ final class Composer {
                 }
                 let edge = o[x, last - 10]
                 let reach = edge.w > 0.5 && start - last < 30 ? start + 16 : 0  // 离桌沿太远的不延
-                for y in (reach > 0 ? last + 1 : start)..<Cutter.H { o[x, y] = y < reach ? edge : .zero }
+                for y in (reach > 0 ? last + 1 : cut)..<Cutter.H { o[x, y] = y < reach ? edge : .zero }
             }
             return o
         }

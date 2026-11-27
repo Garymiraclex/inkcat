@@ -160,6 +160,29 @@ enum Cutter {
     /// 桌沿：以下归桌面，以上归猫。
     static func onDesk(_ x: Int, _ y: Int) -> Bool { Double(y) > (x < 455 ? 579 + 0.16 * Double(x - 330) : 634 + 0.145 * Double(x - 660)) }
 
+    /// 原画里桌沿描边（深色细线）的上沿，返回直线 y = k·x + b：逐列在模板桌沿附近找最深的描边，往上走到毛色为止，拟合后再抬高一点，
+    /// 身体在这条线以下全是桌面，不能留。找不到就退回模板桌沿上 12 像素。
+    static func deskLine(_ f: Raster) -> (k: Double, b: Double) {
+        var pts: [(Double, Double)] = []
+        for x in stride(from: 500, to: 900, by: 3) {
+            let y0 = Int(634 + 0.145 * Double(x - 660))
+            guard let m = (y0 - 16...y0 + 2).filter({ f[x, $0].w > 0.9 }).min(by: { luma(f[x, $0]) < luma(f[x, $1]) }), luma(f[x, m]) < 0.36 else { continue }
+            let mid = (luma(f[x, m]) + luma(f[x, m - 12])) / 2
+            var top = m
+            while top > m - 8, f[x, top - 1].w > 0.5, luma(f[x, top - 1]) < mid { top -= 1 }
+            pts.append((Double(x), Double(top)))
+        }
+        var kept = pts, k = 0.145, b = 634 - 0.145 * 660 - 12
+        for _ in 0..<3 where kept.count >= 8 {  // 最小二乘，剔掉偏离的点（爪子、毛发）后重拟
+            let n = Double(kept.count), sx = kept.map(\.0).reduce(0, +), sy = kept.map(\.1).reduce(0, +)
+            let sxx = kept.map { $0.0 * $0.0 }.reduce(0, +), sxy = kept.map { $0.0 * $0.1 }.reduce(0, +)
+            k = (n * sxy - sx * sy) / (n * sxx - sx * sx); b = (sy - k * sx) / n
+            kept = pts.filter { abs($0.1 - (k * $0.0 + b)) < 2.5 }
+        }
+        if kept.count >= 8 { b += min(0, kept.map { $0.1 - (k * $0.0 + b) }.min()!) - 1.5 }
+        return (k, b)
+    }
+
     /// 桌垫向右延展，给鼠标留出活动空间。
     static func widenPad(_ a: Raster, by extend: P) -> Raster {
         let s0 = P(x: 858, y: 655), s1 = P(x: 690, y: 862)  // 接缝

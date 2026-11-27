@@ -269,21 +269,38 @@ private final class Tail {
     }
 }
 
-/// 短臂：素材是展平的直条（原版宽 140，自己的猫宽 180，肩在上），切成薄片沿曲线排布，肘部自然弯、爪子始终朝下。
+/// 短臂：素材是展平的直条（原版宽 140，自己的猫宽 180，肩在上），臂段切成薄片沿曲线排布，肘部自然弯；爪子是单独一层挂在手腕上，只在竖直朝下附近小幅偏转。
 private final class BendyArm {
     let layer = CALayer()
-    private static let length: CGFloat = 175, count = 42, paw: CGFloat = 76
+    /// 素材高 `length`，切成 `rows` 片；底部 `paw` 是爪子，臂段多画 `lap` 垫在爪子下面（`sleeveRows` 片）。
+    private static let length: CGFloat = 175, rows = 42, paw: CGFloat = 76, lap: CGFloat = 10
+    private static let sleeveRows = Int(((length - paw + lap) * CGFloat(rows) / length).rounded(.up))
+    /// 爪子相对竖直朝下的偏转范围，向画面右为正。
+    private static let tilt = -20 * CGFloat.pi / 180...25 * CGFloat.pi / 180
     private var width: CGFloat { images[0]?.size.width ?? 140 }
-    private let asset: String
+    private let asset: String, rest: CGPoint
     private var images: [NSImage?] = [nil, nil]  // 外展、内收
     private var slices: [CALayer] = [], tucked = false, covered = false
+    private let paw = CALayer()
     /// 内收时盖住根部的肩头。
     private let shoulder = CALayer(origin: CGPoint(x: 396, y: 440), size: CGSize(width: 120, height: 120))
+    /// 肩头一直盖着的猫（胸毛鬃毛），手臂内收后只盖根部一圈，免得把伸进胸前的手臂切掉一截。
+    private let rootOnly: CALayer = {
+        let g = CAGradientLayer()
+        g.type = .radial
+        g.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
+        g.colors = [NSColor.white.cgColor, NSColor.white.cgColor, NSColor.clear.cgColor]
+        g.locations = [0, 0.72, 1]
+        g.startPoint = CGPoint(x: 66 / 120, y: 64 / 120)  // 肩点 (462, 496)，半径 50
+        g.endPoint = CGPoint(x: 66 / 120 + 50 / 120, y: 64 / 120 + 50 / 120)
+        return g
+    }()
 
-    init(_ asset: String, in parent: CALayer) {
-        self.asset = asset
-        let n = CGFloat(Self.count)
-        for i in 0..<Self.count {
+    /// `rest` 是放松时的落点：那时爪子随臂自然弯，不锁。
+    init(_ asset: String, rest: CGPoint, in parent: CALayer) {
+        (self.asset, self.rest) = (asset, rest)
+        let n = CGFloat(Self.rows)
+        for i in 0..<Self.rows {
             let s = CALayer()
             s.minificationFilter = .trilinear
             // 上下各多取半片，避免弯曲处露缝
@@ -293,6 +310,15 @@ private final class BendyArm {
             layer.addSublayer(s)
             slices.append(s)
         }
+        paw.minificationFilter = .trilinear
+        paw.contentsRect = CGRect(x: 0, y: 0, width: 1, height: Self.paw / Self.length)
+        paw.anchorPoint = CGPoint(x: 0.5, y: 1)
+        let fade = CAGradientLayer()  // 爪子顶端渐显，和下面的臂段衔接
+        fade.colors = [NSColor.clear.cgColor, NSColor.white.cgColor]
+        fade.startPoint = CGPoint(x: 0.5, y: 1)
+        fade.endPoint = CGPoint(x: 0.5, y: 1 - Self.lap / Self.paw)
+        paw.mask = fade
+        layer.addSublayer(paw)
         layer.addSublayer(shoulder)
         shoulder.zPosition = 1
         parent.addSublayer(layer)
@@ -303,7 +329,16 @@ private final class BendyArm {
         shoulder.contents = look.image("shoulder")
         covered = look.joint.isEmpty
         if covered { shoulder.opacity = 1 } else if !tucked { shoulder.opacity = 0 }
+        paw.bounds = CGRect(x: 0, y: 0, width: width, height: Self.paw)
+        paw.mask?.frame = paw.bounds
+        wear()
+    }
+
+    /// 臂段、爪子、肩头换成外展或内收的那一套。
+    private func wear() {
         slices.forEach { $0.contents = images[tucked ? 1 : 0] }
+        paw.contents = images[tucked ? 1 : 0]
+        shoulder.mask = covered && tucked ? rootOnly : nil
     }
 
     func reach(_ target: CGPoint, duration: CFTimeInterval) {
@@ -328,8 +363,8 @@ private final class BendyArm {
         for i in 1...80 { arc.append(arc[i - 1] + hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y)) }
         let total = arc[80]
         /// 素材上的位置 → 曲线弧长：爪子不伸缩，只拉伸臂段。
+        let sleeve = Self.length - Self.paw, room = max(total - Self.paw, 20)
         func place(_ y: CGFloat) -> CGFloat {
-            let sleeve = Self.length - Self.paw, room = max(total - Self.paw, 20)
             return y < sleeve ? y / sleeve * room : room + (y - sleeve)
         }
         func on(_ s: CGFloat) -> CGPoint {
@@ -337,10 +372,10 @@ private final class BendyArm {
             let f = (s - arc[i - 1]) / max(arc[i] - arc[i - 1], 0.001)
             return CGPoint(x: samples[i - 1].x + (samples[i].x - samples[i - 1].x) * f, y: samples[i - 1].y + (samples[i].y - samples[i - 1].y) * f)
         }
-        let step = Self.length / CGFloat(Self.count)
+        let step = Self.length / CGFloat(Self.rows)
         if tucked != (inward > 0.15) {
             tucked = inward > 0.15
-            withoutAnimation { slices.forEach { $0.contents = images[tucked ? 1 : 0] } }
+            withoutAnimation(wear)
         }
         CATransaction.begin()
         CATransaction.setAnimationDuration(duration)
@@ -349,10 +384,18 @@ private final class BendyArm {
         for (i, s) in slices.enumerated() {
             let a = place(CGFloat(i) * step), b = place(CGFloat(i + 1) * step)
             let p = on((a + b) / 2), before = on((a + b) / 2 - 9), after = on((a + b) / 2 + 9)  // 取宽一点的切线更平滑
-            s.bounds = CGRect(x: 0, y: 0, width: width, height: (b - a) * s.contentsRect.height * CGFloat(Self.count))
+            s.bounds = CGRect(x: 0, y: 0, width: width, height: (b - a) * s.contentsRect.height * CGFloat(Self.rows))
             s.position = p
             s.setAffineTransform(CGAffineTransform(rotationAngle: atan2(after.x - before.x, -(after.y - before.y))))
         }
+        // 爪子：朝手腕到指尖的方向，夹在 tilt 范围内；沿爪轴推一推，没夹时指尖正好落在目标上
+        let locked = target != rest
+        paw.isHidden = !locked
+        for (i, s) in slices.enumerated() where i >= Self.sleeveRows { s.isHidden = locked }
+        let wrist = on(room), tip = on(total), reachLen = hypot(tip.x - wrist.x, tip.y - wrist.y)
+        let angle = min(max(atan2(tip.x - wrist.x, -(tip.y - wrist.y)), Self.tilt.lowerBound), Self.tilt.upperBound)
+        paw.position = CGPoint(x: wrist.x + sin(angle) * (reachLen - Self.paw), y: wrist.y - cos(angle) * (reachLen - Self.paw))
+        paw.setAffineTransform(CGAffineTransform(rotationAngle: angle))
         CATransaction.commit()
     }
 }
@@ -433,7 +476,7 @@ final class CatView: NSView {
 
         stage.addSublayer(arms)
         arms.addSublayer(joint)
-        right = BendyArm("arm_right", in: arms)
+        right = BendyArm("arm_right", rest: Self.rightHome, in: arms)
         left = Arm("arm_left", shoulder: Scene.at(815, 572), length: 233, in: arms)
         mouser = Arm("arm_mouse", shoulder: Scene.at(804, 560), length: 151, in: arms)
         dress()
