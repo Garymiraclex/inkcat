@@ -176,7 +176,7 @@ namespace InkCat
             string key;
             using (var sha = SHA256.Create())
             {
-                byte[] all = Encoding.UTF8.GetBytes("20").Concat(data.Concat(bare == null ? new byte[0][] : new[] { bare }).SelectMany(d => sha.ComputeHash(d))).ToArray();  // 拆图算法变了就加一
+                byte[] all = Encoding.UTF8.GetBytes("22").Concat(data.Concat(bare == null ? new byte[0][] : new[] { bare }).SelectMany(d => sha.ComputeHash(d))).ToArray();  // 拆图算法变了就加一
                 key = string.Concat(sha.ComputeHash(all).Select(b => b.ToString("x2")));
             }
             string cached = Path.Combine(Library.Cache, key);
@@ -232,16 +232,22 @@ namespace InkCat
         {
             var cover = Cutter.Tailless(Cutter.Trim(c.Cover), c.Back);
             // 去掉桌面；腹部下缘用捂眼那张，没有桌沿。每列最低处往上 10 像素的毛色（避开边缘一圈亮线）向下延到桌沿线以下 16 像素，垫在键盘、鼠标垫底下，免得露出缝；
+            // 延出去的颜色左右各 12 列取平均，长毛猫逐列复制会变成一排竖条。
             // 原画桌沿描边和它下面浅色的桌沿都不要，从描边上沿（line）起全换成毛色。
             var line = Cutter.DeskLine(cover);
             Raster Torso(Raster f)
             {
                 var o = f.Copy();
+                var start = new int[Cutter.W];
+                var last = new int[Cutter.W];
+                var reach = new int[Cutter.W];
+                var edge = new System.Numerics.Vector4[Cutter.W];
                 for (int x = 0; x < Cutter.W; x++)
                 {
-                    int start = Cutter.H, last = 539;
-                    for (int y = 540; y < Cutter.H; y++) if (Cutter.OnDesk(x, y)) { start = y; break; }
-                    int cut = Math.Max(540, Math.Min(start, (int)(line.k * x + line.b)));
+                    start[x] = Cutter.H;
+                    last[x] = 539;
+                    for (int y = 540; y < Cutter.H; y++) if (Cutter.OnDesk(x, y)) { start[x] = y; break; }
+                    int cut = Math.Max(540, Math.Min(start[x], (int)(line.k * x + line.b)));
                     for (int y = 540; y < cut; y++)
                     {
                         if (x >= 455)
@@ -249,11 +255,21 @@ namespace InkCat
                             float t = (float)Math.Max(0, Math.Min(1, (y - 614 - 0.145 * (x - 660)) / 6));
                             o[x, y] = o[x, y] * (1 - t) + cover[x, y] * t;
                         }
-                        if (o[x, y].W > 0.5f) last = y;
+                        if (o[x, y].W > 0.5f) last[x] = y;
                     }
-                    var edge = o[x, last - 10];
-                    int reach = edge.W > 0.5f && start - last < 30 ? start + 16 : 0;  // 离桌沿太远的不延
-                    for (int y = reach > 0 ? last + 1 : cut; y < Cutter.H; y++) o[x, y] = y < reach ? edge : System.Numerics.Vector4.Zero;
+                    edge[x] = o[x, last[x] - 10];
+                    reach[x] = edge[x].W > 0.5f && start[x] - last[x] < 30 ? start[x] + 16 : 0;  // 离桌沿太远的不延
+                }
+                for (int x = 0; x < Cutter.W; x++)
+                {
+                    var sum = System.Numerics.Vector4.Zero;
+                    float n = 0;
+                    for (int k = Math.Max(0, x - 12); k <= Math.Min(Cutter.W - 1, x + 12); k++)
+                        if (reach[k] > 0) { sum += edge[k]; n += 1; }
+                    var color = reach[x] > 0 ? sum / n : System.Numerics.Vector4.Zero;
+                    int cut = Math.Max(540, Math.Min(start[x], (int)(line.k * x + line.b)));
+                    for (int y = reach[x] > 0 ? last[x] + 1 : cut; y < Cutter.H; y++)
+                        o[x, y] = y < reach[x] ? color : System.Numerics.Vector4.Zero;
                 }
                 return o;
             }

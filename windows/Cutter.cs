@@ -57,7 +57,13 @@ namespace InkCat
                 bitmap.UnlockBits(data);
                 for (int i = 0; i < m.Length; i++) m[i] = bytes[i * 4] / 255f;
             }
-            for (int pass = 0; pass < (blur > 0 ? 4 : 0); pass++)  // 两次盒式模糊
+            return blur > 0 ? Soften(m, blur) : m;
+        }
+
+        /// <summary>覆盖率蒙版边缘羽化（盒式模糊两次）。</summary>
+        static float[] Soften(float[] m, int r)
+        {
+            for (int pass = 0; pass < 4; pass++)
             {
                 bool horizontal = pass % 2 == 0;
                 var s = m;
@@ -66,12 +72,19 @@ namespace InkCat
                     for (int x = 0; x < W; x++)
                     {
                         float t = 0;
-                        for (int k = -blur; k <= blur; k++)
+                        for (int k = -r; k <= r; k++)
                             t += horizontal ? s[y * W + Clamp(x + k, 0, W - 1)] : s[Clamp(y + k, 0, H - 1) * W + x];
-                        m[y * W + x] = t / (2 * blur + 1);
+                        m[y * W + x] = t / (2 * r + 1);
                     }
             }
             return m;
+        }
+
+        /// <summary>手臂区域的蒙版，边缘只往区域里羽化（区域外保持 0），这样胸毛盖过去时不会把区域外原有的毛削薄、露出底。</summary>
+        static float[] Feather(float[] m)
+        {
+            var soft = Soften(m, 5);
+            return m.Zip(soft, (a, b) => a * b).ToArray();
         }
 
         static int Clamp(int v, int low, int high) => Math.Min(Math.Max(v, low), high);
@@ -349,6 +362,7 @@ namespace InkCat
             public Raster Armless(Raster f)
             {
                 var arm = RightArmRegion(f);
+                var softArm = RightArmRests ? Feather(arm) : arm;  // 胸毛盖过手臂的边缘往手臂里羽化，免得一刀切
                 var mask0 = Union(Union(Mask(armL, 4), Mask(idleL, 4)), arm);
                 var o = Trim(Mix(Mix(f, Reference, Mask(armM, 3, 1)), Reference, mask0));
                 for (int y = 440; y < 640; y++)
@@ -356,13 +370,27 @@ namespace InkCat
                     {
                         if (mask0[y * W + x] <= 0) continue;
                         if (x < 461 && y < 572 && Bare == null) o[x, y] = Vector4.Zero;  // cover 里抬起的左臂
-                        float r = ruff[y * W + x] * (1 - arm[y * W + x]);
-                        if (RightArmRests) o[x, y] = o[x, y] * (1 - r) + f[x, y] * r;
+                        if (RightArmRests)
+                        {
+                            float r = ruff[y * W + x] * (1 - softArm[y * W + x]);
+                            o[x, y] = o[x, y] * (1 - r) + f[x, y] * r;
+                        }
                         else if (x >= 458 && y < 548 || Hypot(x - 458, y - 504) < 37) o[x, y] = f[x, y];  // 肩根保持不动
                     }
-                if (RightArmRests)  // 手臂内收挪走后，肩下的躯干本来被手臂挡着：用原画的毛垫上，免得露出缺口
+                if (RightArmRests)  // 手臂内收挪走后，肩下的躯干本来被手臂挡着：垫上胸毛，免得露出缺口（不能直接用原画，那里印着手臂的花纹）
                 {
-                    var torso = Mask("411,506 414,497 437,497 446,497 450,518 441,552 432,546 420,530", blur: 1);
+                    // 每一行取紧挨着的胸毛（鬃毛区里不属于手臂的第一列往里 6~14 列，上下各 8 行）的平均色。
+                    var chest = new Vector4[H];
+                    for (int y = 490; y < 560; y++)
+                    {
+                        int x0 = -1;
+                        for (int x = 440; x < 520; x++) if (ruff[y * W + x] * (1 - softArm[y * W + x]) > 0.95f) { x0 = x; break; }
+                        if (x0 < 0) continue;
+                        var sum = Vector4.Zero;
+                        for (int yy = y - 8; yy <= y + 8; yy++) for (int x = x0 + 6; x <= x0 + 14; x++) sum += o[x, yy];
+                        if (sum.W > 76) chest[y] = sum / sum.W;  // 不透明的毛色（超过一半是毛才取）
+                    }
+                    var torso = Mask("411,506 414,497 437,497 454,497 458,518 466,538 482,556 441,556 432,546 420,530", blur: 1);
                     var ink = Enumerable.Range(470, 26).Select(y => f[Enumerable.Range(300, 160).First(x => f[x, y].W > 0.5f) + 2, y]).OrderBy(Luma).First();  // 肩边的描边色
                     var edge = new[] { (411.0, 506.0), (420.0, 530.0), (432.0, 546.0) };  // 躯干外沿补一道描边
                     double Near(int x, int y) => edge.Zip(edge.Skip(1), (a, b) =>
@@ -371,10 +399,10 @@ namespace InkCat
                         return Hypot(x - a.Item1 - dx * t, y - a.Item2 - dy * t);
                     }).Min();
                     for (int y = 490; y < 560; y++)
-                        for (int x = 395; x < 455; x++)
+                        for (int x = 395; x < 480; x++)
                         {
-                            float r = torso[y * W + x];
-                            o[x, y] = o[x, y] * (1 - r) + (Near(x, y) < 2.5 ? ink : f[x, y]) * r;
+                            float r = torso[y * W + x] * (1 - o[x, y].W);  // 只补空的地方，已有的毛不动
+                            o[x, y] += (Near(x, y) < 2.5 ? ink : chest[y].W > 0 ? chest[y] : f[x, y]) * r;  // 垫在下面
                         }
                 }
                 return o;
@@ -424,7 +452,7 @@ namespace InkCat
             {
                 get
                 {
-                    if (RightArmRests) return Cut(Bare ?? Idle, ruff.Zip(RightArmRegion(Idle), (r, a) => r * (1 - a)).ToArray());  // 只留毛，不带手臂
+                    if (RightArmRests) return Cut(Bare ?? Idle, ruff.Zip(Feather(RightArmRegion(Idle)), (r, a) => r * (1 - a)).ToArray());  // 只留毛，不带手臂
                     var o = Cut(Idle, Mask(idleL, 2));
                     for (int y = 0; y < H; y++)
                         for (int x = 0; x < W; x++)
