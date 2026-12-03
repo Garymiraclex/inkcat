@@ -341,7 +341,9 @@ namespace InkCat
         }
 
         static Hand Other(Hand h) => h == Hand.Left ? Hand.Right : Hand.Left;
-        static Point Lifted(Point p) => p - new Vector(0, 40);
+
+        /// <summary>右手松开后只抬一点，爪子留在键盘上方；抬高了会缩进白胸毛，内收的手臂没有内侧描边，整条手臂就看不见了。</summary>
+        static Point Lifted(Point p) => p - new Vector(0, 8);
 
         /// <summary>左手松开后停的位置：沿肩点→键位往肩膀收一点，爪子方向不变（往正上方抬会让整条手臂转平、横在胸口）。</summary>
         static Point Drawn(Point p)
