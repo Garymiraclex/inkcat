@@ -80,6 +80,12 @@ enum Cutter {
         return m
     }
 
+    /// 手臂区域的蒙版，边缘只往区域里羽化（区域外保持 0），这样胸毛盖过去时不会把区域外原有的毛削薄、露出底。
+    static func feather(_ m: [Float]) -> [Float] {
+        let soft = soften(m, 5)
+        return zip(m, soft).map { $0 * $1 }
+    }
+
     static func mix(_ a: Raster, _ b: Raster, _ m: [Float]) -> Raster {
         var o = a
         for i in 0..<W * H { o.px[i] = a.px[i] * (1 - m[i]) + b.px[i] * m[i] }
@@ -344,7 +350,7 @@ enum Cutter {
 
         /// 双臂所在处换成桌面或透明，肩根保留。
         func armless(_ f: Raster) -> Raster {
-            let arm = rightArmRegion(f), ref = reference, softArm = rightArmRests ? soften(arm, 5) : arm  // 胸毛盖过手臂的边缘羽化，免得一刀切
+            let arm = rightArmRegion(f), ref = reference, softArm = rightArmRests ? Cutter.feather(arm) : arm  // 胸毛盖过手臂的边缘往手臂里羽化，免得一刀切
             let mask0 = zip(zip(mask(armL, grow: 4), mask(idleL, grow: 4)).map { max($0, $1) }, arm).map { max($0, $1) }
             let resting = rightArmRests
             var o = mix(f, ref, mask(armM, grow: 3, blur: 1))
@@ -362,9 +368,9 @@ enum Cutter {
                     guard let x0 = (440..<520).first(where: { ruff[y * W + $0] * (1 - softArm[y * W + $0]) > 0.95 }) else { continue }
                     var sum = SIMD4<Float>.zero
                     for yy in y - 8...y + 8 { for x in x0 + 6...x0 + 14 { sum += o[x, yy] } }
-                    chest[y] = sum / 153
+                    if sum.w > 76 { chest[y] = sum / sum.w }  // 不透明的毛色（超过一半是毛才取）
                 }
-                let torso = mask(pts([411,506, 414,497, 437,497, 446,497, 450,518, 461,538, 478,556, 441,556, 432,546, 420,530]), blur: 1)
+                let torso = mask(pts([411,506, 414,497, 437,497, 454,497, 458,518, 466,538, 482,556, 441,556, 432,546, 420,530]), blur: 1)
                 let ink = (470..<496).map { y in f[(300..<460).first { f[$0, y].w > 0.5 }! + 2, y] }.min { luma($0) < luma($1) }!  // 肩边的描边色
                 let edge = [P(x: 411, y: 506), P(x: 420, y: 530), P(x: 432, y: 546)]  // 躯干外沿补一道描边
                 func near(_ x: Int, _ y: Int) -> CGFloat {
@@ -375,7 +381,7 @@ enum Cutter {
                 }
                 for y in 490..<560 { for x in 395..<480 {
                     let r = torso[y * W + x] * (1 - o[x, y].w)  // 只补空的地方，已有的毛不动
-                    o[x, y] = o[x, y] * (1 - r) + (near(x, y) < 2.5 ? ink : chest[y].w > 0 ? chest[y] : f[x, y]) * r
+                    o[x, y] += (near(x, y) < 2.5 ? ink : chest[y].w > 0 ? chest[y] : f[x, y]) * r  // 垫在下面
                 } }
             }
             return o
@@ -417,7 +423,7 @@ enum Cutter {
         /// 肩头：叠在右臂根部之上。一般只在内收时出现，朝手臂一侧羽化；右臂搭着的画法里是一直盖着的鬃毛。
         var shoulder: Raster {
             if rightArmRests {  // 只留毛，不带手臂
-                let arm = soften(rightArmRegion(idle), 5)
+                let arm = Cutter.feather(rightArmRegion(idle))
                 return cut(bare ?? idle, zip(ruff, arm).map { $0 * (1 - $1) })
             }
             var o = cut(idle, mask(idleL, grow: 2))
@@ -493,11 +499,10 @@ enum Cutter {
                     let fade = Float(min(1, CGFloat(y) / 20))
                     for x in Int(start)..<Int(max(old, start)) + 14 {
                         let keep = Float(max(0, min(1, (CGFloat(x) - old - 4) / 10)))  // 与原有部分渐变衔接
-                        o[x, y] = fur * fade * Float(min(1, (CGFloat(x) - start) / 10)) * (1 - keep) + o[x, y] * keep  // 只补毛色不描边，手臂挪开后肩上不留线
+                        o[x, y] = fur * fade * (1 - keep) + o[x, y] * keep  // 只补毛色不描边，手臂挪开后肩上不留线
                     }
                 }
             }
-            if resting { for y in 0..<48 { for x in 0..<o.w { o[x, y] *= Float(y) / 48 } } }  // 根部在胸毛里慢慢显出来，别露一道平的切边
             let out = o
             for y in 0..<o.h - 74 { for x in 0..<o.w {
                 let limit = 104 + Float(m) + max(0, Float(y) - Float(o.h - 100)) * 0.15
