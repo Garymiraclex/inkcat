@@ -252,8 +252,11 @@ namespace InkCat
             File.WriteAllBytes(Path.Combine(bare, "no_arms.png"), Art.Read("packs/classic/cover_eyes.png"));
             var withBare = Compose(("cat", "user/无臂"));
             Check(withBare.Problems.Count == 0 && withBare.Look.Images.Count == 15, "带 no_arms.png 能拆");
+            var scanned = Library.Scan();
             var blue = Compose(("cat", "british_blue"), ("scarf", "user/配件"));
-            Check(Library.Scan().Count(p => p.IsBuiltin && p.Slots.Contains(Slot.Cat)) == 2 && blue.Problems.Count == 0 && blue.Look.Joint.Length == 0 && blue.Warnings.ContainsKey(Slot.Scarf), "自带英短蓝猫，身上有围巾不能再戴");
+            Check(scanned.Count(p => p.IsBuiltin && p.Slots.Contains(Slot.Cat)) == 7 && blue.Problems.Count == 0 && blue.Look.Joint.Length == 0 && blue.Warnings.ContainsKey(Slot.Scarf), "自带英短蓝猫，身上有围巾不能再戴");
+            var added = new[] { "british_blue_v2", "cheems", "orange_tabby", "grey_tuan", "maine_xiaxia" };
+            Check(added.All(id => scanned.Any(p => p.Id == id && p.Slots.Contains(Slot.Cat) && p.Problem == null)), "新增 5 只内置猫可用");
             foreach (var i in blue.Look.Images) if (i.Key.StartsWith("plate")) Save(i.Value, "blue_" + i.Key);
         }
 
