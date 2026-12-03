@@ -147,7 +147,7 @@ final class Composer {
         let data = try Slot.cat.files.map { try Library.read(pack.file($0)) }
         let bare = FileManager.default.fileExists(atPath: pack.file("no_arms").path) ? try Library.read(pack.file("no_arms")) : nil
         var hash = SHA256()
-        hash.update(data: Data("20".utf8))  // 拆图算法变了就加一
+        hash.update(data: Data("21".utf8))  // 拆图算法变了就加一
         (data + [bare].compactMap { $0 }).forEach { hash.update(data: $0) }
         let key = hash.finalize().map { String(format: "%02x", $0) }.joined()
         let cached = Library.cache.appendingPathComponent(key, isDirectory: true)
@@ -196,24 +196,32 @@ final class Composer {
         typealias R = Raster
         let cover = Cutter.tailless(Cutter.trim(c.cover), back: c.back)
         /// 去掉桌面；腹部下缘用捂眼那张，没有桌沿。每列最低处往上 10 像素的毛色（避开边缘一圈亮线）向下延到桌沿线以下 16 像素，垫在键盘、鼠标垫底下，免得露出缝；
+        /// 延出去的颜色左右各 12 列取平均，长毛猫逐列复制会变成一排竖条。
         /// 原画桌沿描边和它下面浅色的桌沿都不要，从描边上沿（`line`）起全换成毛色。
         let line = Cutter.deskLine(cover)
         func torso(_ f: R) -> R {
             var o = f
+            var start = [Int](repeating: 0, count: Cutter.W), last = start, edge = [SIMD4<Float>](repeating: .zero, count: Cutter.W), reach = start
             for x in 0..<Cutter.W {
-                let start = (540..<Cutter.H).first { Cutter.onDesk(x, $0) } ?? Cutter.H
-                let cut = max(540, min(start, Int(line.k * Double(x) + line.b)))
-                var last = 539
+                start[x] = (540..<Cutter.H).first { Cutter.onDesk(x, $0) } ?? Cutter.H
+                let cut = max(540, min(start[x], Int(line.k * Double(x) + line.b)))
+                last[x] = 539
                 for y in 540..<cut {
                     if x >= 455 {
                         let t = Float(max(0, min(1, (Double(y) - 614 - 0.145 * Double(x - 660)) / 6)))
                         o[x, y] = o[x, y] * (1 - t) + cover[x, y] * t
                     }
-                    if o[x, y].w > 0.5 { last = y }
+                    if o[x, y].w > 0.5 { last[x] = y }
                 }
-                let edge = o[x, last - 10]
-                let reach = edge.w > 0.5 && start - last < 30 ? start + 16 : 0  // 离桌沿太远的不延
-                for y in (reach > 0 ? last + 1 : cut)..<Cutter.H { o[x, y] = y < reach ? edge : .zero }
+                edge[x] = o[x, last[x] - 10]
+                reach[x] = edge[x].w > 0.5 && start[x] - last[x] < 30 ? start[x] + 16 : 0  // 离桌沿太远的不延
+            }
+            for x in 0..<Cutter.W {
+                var sum = SIMD4<Float>.zero, n: Float = 0
+                for k in max(0, x - 12)...min(Cutter.W - 1, x + 12) where reach[k] > 0 { sum += edge[k]; n += 1 }
+                let color = reach[x] > 0 ? sum / n : .zero
+                let cut = max(540, min(start[x], Int(line.k * Double(x) + line.b)))
+                for y in (reach[x] > 0 ? last[x] + 1 : cut)..<Cutter.H { o[x, y] = y < reach[x] ? color : .zero }
             }
             return o
         }
