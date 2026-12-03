@@ -622,7 +622,12 @@ namespace InkCat
             void Run(Action<Process> body)
             {
                 var process = Process.Start(exe);
-                try { Wait(4); body(process); }
+                try
+                {
+                    var t = Stopwatch.StartNew();
+                    while (!process.HasExited && (t.Elapsed.TotalSeconds < 4 || (FindWindow(null, "墨团") == IntPtr.Zero && t.Elapsed.TotalSeconds < 15))) Wait(0.2);
+                    body(process);
+                }
                 finally { if (!process.HasExited) process.Kill(); Wait(1); }
             }
             Run(p => Drive(p, target, box, secret, native));
