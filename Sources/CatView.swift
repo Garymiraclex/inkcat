@@ -748,7 +748,8 @@ final class CatView: NSView {
     /// 鼠标正在用：猫的左手优先留在鼠标上，键盘交给右手。
     private var mouseActive: Bool { Date().timeIntervalSince(lastMouse) < 0.6 }
 
-    private static func lifted(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: p.y + 40) }
+    /// 右手松开后只抬一点，爪子留在键盘上方；抬高了会缩进白胸毛，内收的手臂没有内侧描边，整条手臂就看不见了。
+    private static func lifted(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: p.y + 8) }
     /// 左手松开后停的位置：沿肩点→键位往肩膀收一点，爪子方向不变（往正上方抬会让整条手臂转平、横在胸口）。
     private static let leftShoulder = Scene.at(815, 572)
     private static func drawn(_ p: CGPoint) -> CGPoint {
